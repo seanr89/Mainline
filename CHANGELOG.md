@@ -2,6 +2,14 @@
 
 All notable changes to **Mainline** will be documented in this file.
 
+## [0.3.0] - 2026-11-29
+
+### Features
+- review and prune defunct local branches missing from origin (#2) (8ba826a)
+
+### Bug Fixes
+- harden defunct branch pruning and HEAD merge detection (#2) (65f0070)
+
 ## [0.2.0] - 2026-11-24
 
 ### Features
