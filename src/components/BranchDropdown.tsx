@@ -8,7 +8,7 @@ interface BranchDropdownProps {
 }
 
 export const BranchDropdown: React.FC<BranchDropdownProps> = ({ repo }) => {
-  const { requestBranchCheckout, openPruneModal } = useWorkspaceStore();
+  const { requestBranchCheckout, openPruneModal, isPruningBranches } = useWorkspaceStore();
   const [isOpen, setIsOpen] = useState(false);
   const [branches, setBranches] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -94,12 +94,13 @@ export const BranchDropdown: React.FC<BranchDropdownProps> = ({ repo }) => {
           <div className="mt-1 pt-1 border-t border-gray-200 dark:border-gray-800">
             <button
               type="button"
+              disabled={isPruningBranches}
               onClick={(e) => {
                 e.stopPropagation();
                 setIsOpen(false);
                 void openPruneModal([repo], true);
               }}
-              className="w-full flex items-center px-2.5 py-1.5 text-left text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+              className="w-full flex items-center px-2.5 py-1.5 text-left text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 disabled:opacity-40 transition-colors"
             >
               <Scissors className="w-3 h-3 mr-1.5 shrink-0" />
               <span className="truncate">Review &amp; Prune Gone Branches…</span>

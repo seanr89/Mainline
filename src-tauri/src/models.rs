@@ -79,6 +79,7 @@ pub struct DefunctBranchInfo {
     pub last_commit_title: String,
     pub last_commit_timestamp: f64,
     pub is_merged: bool,
+    pub merged_into_head: bool,
     pub is_current: bool,
     pub is_default: bool,
     pub can_delete: bool,

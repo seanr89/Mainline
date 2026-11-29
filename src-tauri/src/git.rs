@@ -16,6 +16,8 @@ pub async fn run_git(repo_path: &Path, args: &[&str]) -> Result<String, AppError
         .args(args)
         .current_dir(repo_path)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("LC_ALL")
+        .env_remove("LANGUAGE")
         .env("LC_MESSAGES", "C")
         .output()
         .await
@@ -286,6 +288,41 @@ pub async fn inspect_workspace(paths: Vec<PathBuf>, root: &Path) -> Vec<RepoStat
     results
 }
 
+async fn resolve_verified_default_branch(
+    repo_path: &Path,
+    live_current_branch: Option<&str>,
+    fallback: Option<&str>,
+) -> String {
+    let (_, mut default_branch) = resolve_remote_and_default_branch(repo_path).await;
+    if default_branch.is_empty() {
+        if let Some(fb) = fallback {
+            if !fb.is_empty() {
+                default_branch = fb.to_string();
+            }
+        }
+    }
+
+    if default_branch == "main" {
+        if live_current_branch == Some("master") {
+            return "master".to_string();
+        }
+        let (origin_main, local_main, origin_master, local_master) = tokio::join!(
+            run_git(repo_path, &["rev-parse", "--verify", "--quiet", "refs/remotes/origin/main"]),
+            run_git(repo_path, &["rev-parse", "--verify", "--quiet", "refs/heads/main"]),
+            run_git(repo_path, &["rev-parse", "--verify", "--quiet", "refs/remotes/origin/master"]),
+            run_git(repo_path, &["rev-parse", "--verify", "--quiet", "refs/heads/master"]),
+        );
+        if origin_main.is_err()
+            && local_main.is_err()
+            && (origin_master.is_ok() || local_master.is_ok())
+        {
+            return "master".to_string();
+        }
+    }
+
+    default_branch
+}
+
 /// Inspect a repository for local branches whose remote tracking ref is `[gone]`.
 /// Optionally runs `git fetch --all --prune` first; fetch failures are recorded in
 /// `fetch_error` without aborting inspection of locally known `[gone]` refs.
@@ -323,21 +360,22 @@ pub async fn inspect_repo_defunct_branches(
         }
     }
 
-    let (_, mut default_branch) = resolve_remote_and_default_branch(repo_path).await;
-    if default_branch.is_empty() && !target.default_branch.is_empty() {
-        default_branch = target.default_branch.clone();
-    }
-
-    let current_branch = run_git(repo_path, &["symbolic-ref", "--short", "-q", "HEAD"])
+    let live_current_branch = run_git(repo_path, &["symbolic-ref", "--short", "-q", "HEAD"])
         .await
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "HEAD".to_string());
+        .filter(|s| !s.is_empty());
 
-    if default_branch == "main" && current_branch == "master" {
-        default_branch = "master".to_string();
-    }
+    let default_branch = resolve_verified_default_branch(
+        repo_path,
+        live_current_branch.as_deref(),
+        Some(&target.default_branch),
+    )
+    .await;
+
+    let current_branch = live_current_branch
+        .clone()
+        .unwrap_or_else(|| "HEAD".to_string());
 
     let origin_ref = format!("refs/remotes/origin/{default_branch}");
     let local_ref = format!("refs/heads/{default_branch}");
@@ -360,53 +398,90 @@ pub async fn inspect_repo_defunct_branches(
         None
     };
 
-    let merged_set: HashSet<String> = match merge_base_ref {
-        Some(base_ref) => run_git(
-            repo_path,
-            &["branch", "--merged", &base_ref, "--format=%(refname:short)"],
-        )
-        .await
-        .unwrap_or_default()
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect(),
-        None => HashSet::new(),
+    let head_exists = if merge_base_ref.as_deref() == Some("HEAD") {
+        true
+    } else {
+        run_git(repo_path, &["rev-parse", "--verify", "--quiet", "HEAD"])
+            .await
+            .is_ok()
     };
 
-    let mut branches = Vec::new();
-    match run_git(
+    let parse_merged_lines = |raw: Result<String, AppError>| -> HashSet<String> {
+        raw.unwrap_or_default()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect()
+    };
+
+    let base_merged_fut = async {
+        match merge_base_ref.as_deref() {
+            Some(base_ref) => parse_merged_lines(
+                run_git(
+                    repo_path,
+                    &["branch", "--merged", base_ref, "--format=%(refname:short)"],
+                )
+                .await,
+            ),
+            None => HashSet::new(),
+        }
+    };
+
+    let head_merged_fut = async {
+        if !head_exists || merge_base_ref.as_deref() == Some("HEAD") {
+            None
+        } else {
+            Some(parse_merged_lines(
+                run_git(
+                    repo_path,
+                    &["branch", "--merged", "HEAD", "--format=%(refname:short)"],
+                )
+                .await,
+            ))
+        }
+    };
+
+    let refs_fut = run_git(
         repo_path,
         &[
             "for-each-ref",
-            "--format=%(refname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)%1f%(objectname:short)%1f%(committerdate:unix)%1f%(contents:subject)",
+            "--format=%(refname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(HEAD)%1f%(worktreepath)%1f%(objectname:short)%1f%(committerdate:unix)%1f%(contents:subject)",
             "refs/heads",
         ],
-    )
-    .await
-    {
+    );
+
+    let (merged_set, head_merged_opt, refs_res) =
+        tokio::join!(base_merged_fut, head_merged_fut, refs_fut);
+    let merged_head_set = head_merged_opt.unwrap_or_else(|| merged_set.clone());
+
+    let mut branches = Vec::new();
+    match refs_res {
         Ok(raw) => {
             for line in raw.lines() {
-                let parts: Vec<&str> = line.splitn(7, '\x1f').collect();
-                if parts.len() != 7 {
+                let parts: Vec<&str> = line.splitn(8, '\x1f').collect();
+                if parts.len() != 8 {
                     continue;
                 }
                 let name = parts[0].trim();
                 let upstream = parts[1].trim();
                 let track = parts[2].trim();
                 let head_marker = parts[3].trim();
-                let last_commit_hash = parts[4].trim();
-                let last_commit_timestamp = parts[5].trim().parse::<f64>().unwrap_or(0.0);
-                let last_commit_title = parts[6].trim();
+                let worktree_path = parts[4].trim();
+                let last_commit_hash = parts[5].trim();
+                let last_commit_timestamp = parts[6].trim().parse::<f64>().unwrap_or(0.0);
+                let last_commit_title = parts[7].trim();
 
                 if name.is_empty() || !track.contains("[gone]") {
                     continue;
                 }
 
-                let is_current = head_marker == "*" || current_branch == name;
+                let is_current = head_marker == "*"
+                    || !worktree_path.is_empty()
+                    || live_current_branch.as_deref() == Some(name);
                 let is_default = name == default_branch;
                 let can_delete = !is_current && !is_default;
                 let is_merged = merged_set.contains(name);
+                let merged_into_head = merged_head_set.contains(name);
 
                 branches.push(DefunctBranchInfo {
                     name: name.to_string(),
@@ -415,6 +490,7 @@ pub async fn inspect_repo_defunct_branches(
                     last_commit_title: last_commit_title.to_string(),
                     last_commit_timestamp,
                     is_merged,
+                    merged_into_head,
                     is_current,
                     is_default,
                     can_delete,
@@ -437,6 +513,7 @@ pub async fn inspect_repo_defunct_branches(
     branches.sort_by(|a, b| {
         b.can_delete
             .cmp(&a.can_delete)
+            .then_with(|| (b.is_merged && b.merged_into_head).cmp(&(a.is_merged && a.merged_into_head)))
             .then_with(|| b.is_merged.cmp(&a.is_merged))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
@@ -472,10 +549,8 @@ pub async fn prune_repo_branches(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let (_, mut live_default_branch) = resolve_remote_and_default_branch(repo_path).await;
-    if live_default_branch == "main" && live_current_branch.as_deref() == Some("master") {
-        live_default_branch = "master".to_string();
-    }
+    let live_default_branch =
+        resolve_verified_default_branch(repo_path, live_current_branch.as_deref(), None).await;
 
     for target in targets {
         let branch = target.branch_name.trim();
@@ -788,6 +863,7 @@ mod tests {
 
         let merged = result.branches.iter().find(|b| b.name == "feature/merged").unwrap();
         assert!(merged.is_merged);
+        assert!(merged.merged_into_head);
         assert!(merged.can_delete);
         assert!(!merged.is_current);
         assert!(!merged.is_default);
@@ -796,6 +872,7 @@ mod tests {
 
         let unmerged = result.branches.iter().find(|b| b.name == "feature/unmerged").unwrap();
         assert!(!unmerged.is_merged);
+        assert!(!unmerged.merged_into_head);
         assert!(unmerged.can_delete);
         assert!(!unmerged.is_current);
         assert!(!unmerged.is_default);
@@ -876,5 +953,126 @@ mod tests {
         assert!(!remaining.contains(&"feature/unmerged".to_string()));
         assert!(remaining.contains(&"feature/active".to_string()));
         assert!(remaining.contains(&"main".to_string()));
+    }
+
+    #[tokio::test]
+    async fn test_inspect_defunct_branch_merged_on_origin_but_behind_head() {
+        let temp = TempDir::new().unwrap();
+        let remote = temp.path().join("remote.git");
+        let seed = temp.path().join("seed");
+        let clone = temp.path().join("clone");
+
+        std::fs::create_dir_all(&remote).unwrap();
+        git_sync(&remote, &["init", "--bare", "-b", "main"]);
+
+        git_sync(temp.path(), &["clone", remote.to_str().unwrap(), "seed"]);
+        git_sync(&seed, &["config", "user.name", "Test"]);
+        git_sync(&seed, &["config", "user.email", "test@test.com"]);
+        {
+            let mut f = File::create(seed.join("README.md")).unwrap();
+            writeln!(f, "base").unwrap();
+        }
+        git_sync(&seed, &["add", "."]);
+        git_sync(&seed, &["commit", "-m", "initial"]);
+        git_sync(&seed, &["push", "-u", "origin", "main"]);
+
+        git_sync(temp.path(), &["clone", remote.to_str().unwrap(), "clone"]);
+        git_sync(&clone, &["config", "user.name", "Test"]);
+        git_sync(&clone, &["config", "user.email", "test@test.com"]);
+
+        // Create and push feature/remote-merged from clone, then switch back to local main
+        git_sync(&clone, &["checkout", "-b", "feature/remote-merged", "main"]);
+        {
+            let mut f = File::create(clone.join("remote_merged.txt")).unwrap();
+            writeln!(f, "remote merged work").unwrap();
+        }
+        git_sync(&clone, &["add", "."]);
+        git_sync(&clone, &["commit", "-m", "feat: remote merged"]);
+        git_sync(&clone, &["push", "-u", "origin", "feature/remote-merged"]);
+        git_sync(&clone, &["checkout", "main"]);
+
+        // Merge into main from seed and delete origin/feature/remote-merged; clone's local main stays behind origin/main
+        git_sync(&seed, &["fetch", "origin"]);
+        git_sync(
+            &seed,
+            &["merge", "--no-ff", "origin/feature/remote-merged", "-m", "Merge remote-merged"],
+        );
+        git_sync(&seed, &["push", "origin", "main"]);
+        git_sync(&seed, &["push", "origin", "--delete", "feature/remote-merged"]);
+
+        let scan_target = RepoScanTarget {
+            absolute_path: clone.to_string_lossy().to_string(),
+            repo_name: "clone".to_string(),
+            relative_path: "clone".to_string(),
+            default_branch: "main".to_string(),
+        };
+
+        let (result, _logs) = inspect_repo_defunct_branches(&scan_target, true).await;
+        let branch = result
+            .branches
+            .iter()
+            .find(|b| b.name == "feature/remote-merged")
+            .unwrap();
+        assert!(branch.is_merged, "branch should be merged into origin/main");
+        assert!(
+            !branch.merged_into_head,
+            "branch is not yet merged into local HEAD"
+        );
+        assert!(branch.can_delete);
+
+        let repo_str = clone.to_string_lossy().to_string();
+        let (safe_outcomes, _) = prune_repo_branches(
+            &clone,
+            &[BranchPruneTarget {
+                repo_path: repo_str.clone(),
+                branch_name: "feature/remote-merged".to_string(),
+                force: false,
+            }],
+        )
+        .await;
+        assert!(
+            !safe_outcomes[0].deleted,
+            "git branch -d should refuse when local HEAD has not pulled origin/main"
+        );
+
+        let (force_outcomes, _) = prune_repo_branches(
+            &clone,
+            &[BranchPruneTarget {
+                repo_path: repo_str,
+                branch_name: "feature/remote-merged".to_string(),
+                force: true,
+            }],
+        )
+        .await;
+        assert!(
+            force_outcomes[0].deleted,
+            "git branch -D should delete after explicit force confirmation"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_inspect_defunct_branches_protects_linked_worktree_branch() {
+        let (temp, clone) = setup_remote_with_branches();
+        let wt_path = temp.path().join("wt-merged");
+        git_sync(
+            &clone,
+            &["worktree", "add", wt_path.to_str().unwrap(), "feature/merged"],
+        );
+
+        let scan_target = RepoScanTarget {
+            absolute_path: clone.to_string_lossy().to_string(),
+            repo_name: "clone".to_string(),
+            relative_path: "clone".to_string(),
+            default_branch: "main".to_string(),
+        };
+
+        let (result, _logs) = inspect_repo_defunct_branches(&scan_target, true).await;
+        let wt_branch = result
+            .branches
+            .iter()
+            .find(|b| b.name == "feature/merged")
+            .unwrap();
+        assert!(wt_branch.is_current);
+        assert!(!wt_branch.can_delete);
     }
 }

@@ -28,6 +28,14 @@ function formatCommitDate(timestampSec: number): string {
   });
 }
 
+function isSafeDelete(branch: DefunctBranchInfo): boolean {
+  return branch.can_delete && branch.is_merged && branch.merged_into_head;
+}
+
+function needsForceDelete(branch: DefunctBranchInfo): boolean {
+  return !branch.is_merged || !branch.merged_into_head;
+}
+
 interface SelectedEntry {
   repo: RepoDefunctBranches;
   branch: DefunctBranchInfo;
@@ -61,7 +69,7 @@ export const PruneBranchesModal: React.FC = () => {
     const safeDefaults = new Set<string>();
     for (const repo of defunctByRepo) {
       for (const branch of repo.branches) {
-        if (branch.can_delete && branch.is_merged) {
+        if (isSafeDelete(branch)) {
           safeDefaults.add(branchKey(repo.absolute_path, branch.name));
         }
       }
@@ -102,7 +110,7 @@ export const PruneBranchesModal: React.FC = () => {
         totalBranches += 1;
         if (branch.can_delete) {
           totalDeletable += 1;
-          if (branch.is_merged) safeDeletable += 1;
+          if (isSafeDelete(branch)) safeDeletable += 1;
         }
       }
     }
@@ -121,14 +129,29 @@ export const PruneBranchesModal: React.FC = () => {
     return entries;
   }, [defunctByRepo, selectedKeys]);
 
-  const selectedMergedEntries = useMemo(
-    () => selectedEntries.filter((e) => e.branch.is_merged),
+  const selectedSafeEntries = useMemo(
+    () => selectedEntries.filter((e) => !needsForceDelete(e.branch)),
     [selectedEntries]
   );
-  const selectedUnmergedEntries = useMemo(
-    () => selectedEntries.filter((e) => !e.branch.is_merged),
+  const selectedForceEntries = useMemo(
+    () => selectedEntries.filter((e) => needsForceDelete(e.branch)),
     [selectedEntries]
   );
+
+  const hiddenSelectedCount = useMemo(() => {
+    if (!filterText.trim() || selectedEntries.length === 0) return 0;
+    const visibleKeys = new Set<string>();
+    for (const repo of filteredRepos) {
+      for (const branch of repo.branches) {
+        if (branch.can_delete) {
+          visibleKeys.add(branchKey(repo.absolute_path, branch.name));
+        }
+      }
+    }
+    return selectedEntries.filter(
+      ({ repo, branch }) => !visibleKeys.has(branchKey(repo.absolute_path, branch.name))
+    ).length;
+  }, [filterText, filteredRepos, selectedEntries]);
 
   const outcomeSummary = useMemo(() => {
     if (!lastPruneOutcomes || lastPruneOutcomes.length === 0) return null;
@@ -154,7 +177,7 @@ export const PruneBranchesModal: React.FC = () => {
     const next = new Set<string>();
     for (const repo of defunctByRepo) {
       for (const branch of repo.branches) {
-        if (branch.can_delete && branch.is_merged) {
+        if (isSafeDelete(branch)) {
           next.add(branchKey(repo.absolute_path, branch.name));
         }
       }
@@ -174,11 +197,27 @@ export const PruneBranchesModal: React.FC = () => {
     setSelectedKeys(next);
   };
 
+  const toggleRepoBranches = (repo: RepoDefunctBranches, selectAll: boolean) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      for (const branch of repo.branches) {
+        if (!branch.can_delete) continue;
+        const key = branchKey(repo.absolute_path, branch.name);
+        if (selectAll) {
+          next.add(key);
+        } else {
+          next.delete(key);
+        }
+      }
+      return next;
+    });
+  };
+
   const runPrune = async (entries: SelectedEntry[], allowForce: boolean) => {
     const targets: BranchPruneTarget[] = entries.map(({ repo, branch }) => ({
       repo_path: repo.absolute_path,
       branch_name: branch.name,
-      force: allowForce && !branch.is_merged,
+      force: allowForce && needsForceDelete(branch),
     }));
     setConfirmForceStep(false);
     await executePruneBranches(targets);
@@ -186,7 +225,7 @@ export const PruneBranchesModal: React.FC = () => {
 
   const handlePrimaryDelete = () => {
     if (selectedEntries.length === 0 || isScanningDefunct || isPruningBranches) return;
-    if (selectedUnmergedEntries.length > 0) {
+    if (selectedForceEntries.length > 0) {
       setConfirmForceStep(true);
       return;
     }
@@ -198,7 +237,11 @@ export const PruneBranchesModal: React.FC = () => {
   return (
     <ModalDialog
       isOpen={isPruneModalOpen}
-      onClose={closePruneModal}
+      onClose={() => {
+        if (!isPruningBranches) {
+          closePruneModal();
+        }
+      }}
       labelledBy="prune-branches-dialog-title"
     >
       <div className="w-[min(94vw,46rem)] max-h-[85vh] bg-white/95 dark:bg-gray-900/95 backdrop-blur-xl rounded-xl shadow-2xl border border-gray-200/90 dark:border-gray-800 flex flex-col overflow-hidden text-gray-900 dark:text-gray-100">
@@ -234,9 +277,10 @@ export const PruneBranchesModal: React.FC = () => {
 
             <button
               type="button"
+              disabled={isPruningBranches}
               onClick={closePruneModal}
               aria-label="Close Prune Branches dialog"
-              className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-200/60 dark:hover:bg-gray-800 transition-colors"
+              className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-200/60 dark:hover:bg-gray-800 disabled:opacity-40 transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -267,11 +311,14 @@ export const PruneBranchesModal: React.FC = () => {
                 </p>
                 {outcomeSummary.failed.length > 0 && (
                   <ul className="mt-1 space-y-0.5 text-[11px] font-mono">
-                    {outcomeSummary.failed.map((item, idx) => (
-                      <li key={`${item.repo_path}-${item.branch_name}-${idx}`}>
-                        {item.branch_name}: {item.error ?? 'Could not delete'}
-                      </li>
-                    ))}
+                    {outcomeSummary.failed.map((item, idx) => {
+                      const repoLabel = item.repo_path.split(/[/\\]/).pop() ?? item.repo_path;
+                      return (
+                        <li key={`${item.repo_path}-${item.branch_name}-${idx}`}>
+                          [{repoLabel}] {item.branch_name}: {item.error ?? 'Could not delete'}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -285,12 +332,12 @@ export const PruneBranchesModal: React.FC = () => {
               <AlertTriangle className="w-6 h-6 shrink-0 mt-0.5" />
               <div>
                 <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
-                  Unmerged Branches Selected for Deletion
+                  Force Deletion (-D) Confirmation Required
                 </h2>
                 <p className="mt-1 text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
-                  {selectedUnmergedEntries.length === 1
-                    ? 'The following [gone] branch is not fully merged into the default branch (it may have been squash-merged or have unmerged commits).'
-                    : `The following ${selectedUnmergedEntries.length} [gone] branches are not fully merged into the default branch (they may have been squash-merged or have unmerged commits).`}{' '}
+                  {selectedForceEntries.length === 1
+                    ? 'The following [gone] branch is not merged into current HEAD (it may be unmerged/squash-merged, or merged into the default branch on origin while local HEAD has not pulled yet).'
+                    : `The following ${selectedForceEntries.length} [gone] branches are not merged into current HEAD (they may be unmerged/squash-merged, or merged into the default branch on origin while local HEAD has not pulled yet).`}{' '}
                   Safe deletion (<code className="font-mono">git branch -d</code>) will refuse
                   these branches unless you confirm force deletion (
                   <code className="font-mono">git branch -D</code>).
@@ -299,10 +346,10 @@ export const PruneBranchesModal: React.FC = () => {
             </div>
 
             <div className="max-h-52 overflow-y-auto border border-amber-200/80 dark:border-amber-900/70 rounded-lg p-2.5 bg-amber-50/40 dark:bg-amber-950/20 space-y-1.5">
-              {selectedUnmergedEntries.map(({ repo, branch }) => (
+              {selectedForceEntries.map(({ repo, branch }) => (
                 <div
                   key={branchKey(repo.absolute_path, branch.name)}
-                  className="flex items-center justify-between text-xs px-2 py-1 rounded bg-white/80 dark:bg-gray-900/70 border border-gray-200/70 dark:border-gray-800"
+                  className="flex items-center justify-between gap-2 text-xs px-2 py-1 rounded bg-white/80 dark:bg-gray-900/70 border border-gray-200/70 dark:border-gray-800"
                 >
                   <div className="min-w-0 truncate">
                     <span className="font-medium text-gray-800 dark:text-gray-200">
@@ -313,23 +360,36 @@ export const PruneBranchesModal: React.FC = () => {
                       {branch.name}
                     </span>
                   </div>
-                  <span className="ml-2 shrink-0 font-mono text-[10px] text-gray-400">
-                    {branch.last_commit_hash}
-                  </span>
+                  <div className="flex items-center space-x-2 shrink-0">
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                        branch.is_merged
+                          ? 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300'
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                      }`}
+                    >
+                      {branch.is_merged
+                        ? `Merged in ${repo.default_branch} (not in HEAD)`
+                        : 'Unmerged / Squash-merged'}
+                    </span>
+                    <span className="font-mono text-[10px] text-gray-400">
+                      {branch.last_commit_hash}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>
 
             <div className="flex flex-col space-y-2 pt-2">
-              {selectedMergedEntries.length > 0 && (
+              {selectedSafeEntries.length > 0 && (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void runPrune(selectedMergedEntries, false)}
+                  onClick={() => void runPrune(selectedSafeEntries, false)}
                   className="w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-xs font-medium transition-colors disabled:opacity-40"
                 >
-                  Delete {selectedMergedEntries.length} Merged{' '}
-                  {selectedMergedEntries.length === 1 ? 'Branch' : 'Branches'} Only (-d)
+                  Delete {selectedSafeEntries.length} Safe{' '}
+                  {selectedSafeEntries.length === 1 ? 'Branch' : 'Branches'} Only (-d)
                 </button>
               )}
 
@@ -340,7 +400,8 @@ export const PruneBranchesModal: React.FC = () => {
                 className="w-full py-2 px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-md text-xs font-medium transition-colors disabled:opacity-40"
               >
                 Force Delete {selectedEntries.length} Selected{' '}
-                {selectedEntries.length === 1 ? 'Branch' : 'Branches'} (-D / -d)
+                {selectedEntries.length === 1 ? 'Branch' : 'Branches'} (
+                {selectedSafeEntries.length > 0 ? '-D / -d' : '-D'})
               </button>
 
               <button
@@ -413,7 +474,7 @@ export const PruneBranchesModal: React.FC = () => {
                   </p>
                   <p className="text-[11px] max-w-sm">
                     All local tracking branches in {pruneScopeLabel || 'this workspace'} still
-                    have active remote refs on <code className="font-mono">origin</code>.
+                    have active remote tracking refs.
                   </p>
                 </div>
               ) : filteredRepos.length === 0 ? (
@@ -421,29 +482,47 @@ export const PruneBranchesModal: React.FC = () => {
                   No branches matched &ldquo;{filterText}&rdquo;.
                 </div>
               ) : (
-                filteredRepos.map((repo) => (
-                  <section
-                    key={repo.absolute_path}
-                    className="rounded-lg border border-gray-200/80 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950/40 overflow-hidden"
-                  >
-                    <div className="px-3.5 py-2 bg-gray-100/70 dark:bg-gray-900/70 border-b border-gray-200/70 dark:border-gray-800/80 flex items-center justify-between gap-2">
-                      <div className="flex items-center space-x-2 min-w-0">
-                        <span className="text-xs font-semibold text-gray-900 dark:text-gray-100 truncate">
-                          {repo.repo_name}
-                        </span>
-                        <span className="text-[11px] text-gray-400 truncate">
-                          {repo.relative_path}
-                        </span>
+                filteredRepos.map((repo) => {
+                  const deletableInRepo = repo.branches.filter((b) => b.can_delete);
+                  const allRepoSelected =
+                    deletableInRepo.length > 0 &&
+                    deletableInRepo.every((b) =>
+                      selectedKeys.has(branchKey(repo.absolute_path, b.name))
+                    );
+
+                  return (
+                    <section
+                      key={repo.absolute_path}
+                      className="rounded-lg border border-gray-200/80 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-950/40 overflow-hidden"
+                    >
+                      <div className="px-3.5 py-2 bg-gray-100/70 dark:bg-gray-900/70 border-b border-gray-200/70 dark:border-gray-800/80 flex items-center justify-between gap-2">
+                        <div className="flex items-center space-x-2 min-w-0">
+                          <span className="text-xs font-semibold text-gray-900 dark:text-gray-100 truncate">
+                            {repo.repo_name}
+                          </span>
+                          <span className="text-[11px] text-gray-400 truncate">
+                            {repo.relative_path}
+                          </span>
+                        </div>
+                        <div className="flex items-center space-x-2 shrink-0 text-[10px]">
+                          <span className="font-mono text-gray-500 dark:text-gray-400">
+                            default: {repo.default_branch}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-gray-200/80 dark:bg-gray-800 text-gray-600 dark:text-gray-300 font-medium tabular-nums">
+                            {repo.branches.length} gone
+                          </span>
+                          {deletableInRepo.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => toggleRepoBranches(repo, !allRepoSelected)}
+                              className="px-1.5 py-0.5 rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 transition-colors"
+                            >
+                              {allRepoSelected ? 'Clear' : 'Select'}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center space-x-2 shrink-0 text-[10px]">
-                        <span className="font-mono text-gray-500 dark:text-gray-400">
-                          default: {repo.default_branch}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded-full bg-gray-200/80 dark:bg-gray-800 text-gray-600 dark:text-gray-300 font-medium tabular-nums">
-                          {repo.branches.length} gone
-                        </span>
-                      </div>
-                    </div>
 
                     {repo.fetch_error && (
                       <div className="px-3.5 py-1.5 bg-amber-50/80 dark:bg-amber-950/40 border-b border-amber-200/70 dark:border-amber-900/60 text-[11px] text-amber-700 dark:text-amber-300 flex items-center space-x-1.5">
@@ -505,9 +584,16 @@ export const PruneBranchesModal: React.FC = () => {
                                       <ShieldAlert className="w-3 h-3 mr-1" />
                                       Default (Protected)
                                     </span>
-                                  ) : branch.is_merged ? (
+                                  ) : branch.is_merged && branch.merged_into_head ? (
                                     <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
                                       Merged
+                                    </span>
+                                  ) : branch.is_merged ? (
+                                    <span
+                                      title={`Merged into ${repo.default_branch}, but not yet in current HEAD (${repo.current_branch}). Pull ${repo.default_branch} first or confirm force deletion (-D).`}
+                                      className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300"
+                                    >
+                                      Merged in {repo.default_branch} (needs -D)
                                     </span>
                                   ) : (
                                     <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
@@ -537,8 +623,9 @@ export const PruneBranchesModal: React.FC = () => {
                         })}
                       </div>
                     )}
-                  </section>
-                ))
+                    </section>
+                  );
+                })
               )}
             </div>
 
@@ -547,9 +634,14 @@ export const PruneBranchesModal: React.FC = () => {
                 {totals.totalBranches > 0 ? (
                   <span>
                     {selectedEntries.length} selected of {totals.totalDeletable} deletable
-                    {selectedUnmergedEntries.length > 0 && (
+                    {selectedForceEntries.length > 0 && (
                       <span className="ml-1.5 text-amber-600 dark:text-amber-400 font-medium">
-                        ({selectedUnmergedEntries.length} unmerged)
+                        ({selectedForceEntries.length} requires -D)
+                      </span>
+                    )}
+                    {hiddenSelectedCount > 0 && (
+                      <span className="ml-1.5 text-gray-500 dark:text-gray-400">
+                        ({hiddenSelectedCount} hidden by filter)
                       </span>
                     )}
                   </span>
@@ -562,8 +654,9 @@ export const PruneBranchesModal: React.FC = () => {
                 <button
                   type="button"
                   autoFocus
+                  disabled={isPruningBranches}
                   onClick={closePruneModal}
-                  className="px-3.5 py-1.5 rounded-md text-xs font-medium bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                  className="px-3.5 py-1.5 rounded-md text-xs font-medium bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 transition-colors"
                 >
                   Close
                 </button>

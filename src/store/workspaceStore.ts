@@ -14,6 +14,7 @@ import {
 } from '../bindings';
 
 const settingsStore = new LazyStore('settings.json');
+let pruneScanRequestId = 0;
 
 export type FilterType = 'all' | 'off-main' | 'dirty' | 'behind';
 
@@ -424,7 +425,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       lastError: null,
     });
 
+    const reqId = ++pruneScanRequestId;
     const res = await commands.scanDefunctBranches(scanTargets, fetchFirst);
+    if (reqId !== pruneScanRequestId || !get().isPruneModalOpen) return;
+
     if (res.status === 'ok') {
       set({ defunctByRepo: res.data, isScanningDefunct: false });
     } else {
@@ -436,8 +440,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const { pruneScanTargets } = get();
     if (pruneScanTargets.length === 0) return;
 
-    set({ isScanningDefunct: true, lastError: null });
+    const reqId = ++pruneScanRequestId;
+    set(
+      fetchFirst
+        ? { isScanningDefunct: true, lastPruneOutcomes: null, lastError: null }
+        : { isScanningDefunct: true, lastError: null }
+    );
     const res = await commands.scanDefunctBranches(pruneScanTargets, fetchFirst);
+    if (reqId !== pruneScanRequestId || !get().isPruneModalOpen) return;
+
     if (res.status === 'ok') {
       set({ defunctByRepo: res.data, isScanningDefunct: false });
     } else {
@@ -458,19 +469,22 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }
 
     const outcomes = res.data;
-    set({ lastPruneOutcomes: outcomes });
-
     const affectedRepos = Array.from(new Set(targets.map((t) => t.repo_path)));
     await Promise.all(affectedRepos.map((repoPath) => get().refreshSingleRepo(repoPath)));
-    await get().rescanDefunctBranches(false);
+
+    if (get().isPruneModalOpen) {
+      set({ lastPruneOutcomes: outcomes });
+      await get().rescanDefunctBranches(false);
+    }
     return outcomes;
   },
 
-  closePruneModal: () =>
+  closePruneModal: () => {
+    pruneScanRequestId += 1;
     set({
       isPruneModalOpen: false,
       isScanningDefunct: false,
-      isPruningBranches: false,
       lastPruneOutcomes: null,
-    }),
+    });
+  },
 }));
