@@ -10,6 +10,7 @@ import {
   ArrowDownToLine,
   GitFork,
   Info,
+  Scissors,
 } from 'lucide-react';
 import { useWorkspaceStore } from '../store/workspaceStore';
 
@@ -28,12 +29,14 @@ export const Toolbar: React.FC<ToolbarProps> = ({ searchInputRef }) => {
     setSearchQuery,
     isScanning,
     isSyncing,
+    isPruningBranches,
     isConsoleOpen,
     setConsoleOpen,
     setAboutOpen,
     includeSubmodules,
     setIncludeSubmodules,
     requestBatchAction,
+    openPruneModal,
   } = useWorkspaceStore();
 
   const handleOpenFolder = async () => {
@@ -44,8 +47,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({ searchInputRef }) => {
   };
 
   const targetCount = selectedRepoPaths.size > 0 ? selectedRepoPaths.size : repositories.length;
+  const targetRepoLabel = `${targetCount} ${targetCount === 1 ? 'repository' : 'repositories'}`;
   const hasRepos = repositories.length > 0;
-  const busy = isScanning || isSyncing;
+  const busy = isScanning || isSyncing || isPruningBranches;
 
   return (
     <header
@@ -106,7 +110,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ searchInputRef }) => {
           type="button"
           disabled={!hasRepos || busy}
           onClick={() => void requestBatchAction('fetch')}
-          title={`Fetch remotes for ${targetCount} repositories`}
+          title={`Fetch remotes for ${targetRepoLabel}`}
           className="flex items-center px-2 py-1 text-xs font-medium rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-40 transition-colors"
         >
           <Download className="w-3.5 h-3.5 mr-1 text-gray-500" />
@@ -117,7 +121,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({ searchInputRef }) => {
           type="button"
           disabled={!hasRepos || busy}
           onClick={() => void requestBatchAction('sync')}
-          title={`Fast-forward pull ${targetCount} repositories`}
+          title={`Fast-forward pull ${targetRepoLabel}`}
           className="flex items-center px-2.5 py-1 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white shadow-sm disabled:opacity-40 transition-colors"
         >
           <ArrowDownToLine className="w-3.5 h-3.5 mr-1" />
@@ -128,11 +132,22 @@ export const Toolbar: React.FC<ToolbarProps> = ({ searchInputRef }) => {
           type="button"
           disabled={!hasRepos || busy}
           onClick={() => void requestBatchAction('reset-to-main')}
-          title={`Checkout default branch and fast-forward ${targetCount} repositories`}
+          title={`Checkout default branch and fast-forward ${targetRepoLabel}`}
           className="flex items-center px-2.5 py-1 text-xs font-medium rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-40 transition-colors"
         >
           <GitMerge className="w-3.5 h-3.5 mr-1 text-amber-500" />
           Reset to Main
+        </button>
+
+        <button
+          type="button"
+          disabled={!hasRepos || busy}
+          onClick={() => void openPruneModal(undefined, true)}
+          title={`Scan and prune [gone] local branches across ${targetRepoLabel}`}
+          className="flex items-center px-2.5 py-1 text-xs font-medium rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-40 transition-colors"
+        >
+          <Scissors className="w-3.5 h-3.5 mr-1 text-rose-500" />
+          Prune
         </button>
 
         <button
