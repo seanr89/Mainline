@@ -60,7 +60,11 @@ test: ## Run TypeScript typecheck, Rust unit/integration tests, and Clippy
 check: test ## Alias for test
 
 release: ## Build optimized release bundle/binary and stage it into RELEASE_DIR
-	$(PNPM) tauri build
+	@if [ -n "$$TAURI_SIGNING_PRIVATE_KEY" ]; then \
+		$(PNPM) tauri build; \
+	else \
+		$(PNPM) tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'; \
+	fi
 	@mkdir -p "$(RELEASE_DIR)"
 ifeq ($(UNAME_S),Darwin)
 	@rm -rf "$(RELEASE_DIR)/$(APP_NAME).app"

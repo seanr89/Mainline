@@ -22,6 +22,7 @@ export const Sidebar: React.FC = () => {
     selectedRepoPaths,
     lastScanDurationMs,
     appVersionInfo,
+    updatePhase,
     setAboutOpen,
     setChangelogOpen,
   } = useWorkspaceStore();
@@ -141,9 +142,15 @@ export const Sidebar: React.FC = () => {
             type="button"
             onClick={() => setAboutOpen(true)}
             title="About Mainline & What's New"
-            className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium text-gray-600 dark:text-gray-300 bg-gray-200/70 dark:bg-gray-800 hover:bg-gray-300/70 dark:hover:bg-gray-700 transition-colors"
+            className="relative inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-medium text-gray-600 dark:text-gray-300 bg-gray-200/70 dark:bg-gray-800 hover:bg-gray-300/70 dark:hover:bg-gray-700 transition-colors"
           >
             v{appVersionInfo?.version ?? '0.1.0'}
+            {(updatePhase === 'available' || updatePhase === 'ready') && (
+              <span
+                aria-label="Update available"
+                className="ml-1.5 w-1.5 h-1.5 rounded-full bg-blue-500"
+              />
+            )}
           </button>
           <button
             type="button"

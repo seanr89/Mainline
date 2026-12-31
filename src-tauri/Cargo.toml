@@ -15,7 +15,9 @@ tauri-build = { version = "2.0", features = [] }
 [dependencies]
 tauri = { version = "2.0", features = ["macos-private-api"] }
 tauri-plugin-dialog = "2.0"
+tauri-plugin-process = "2"
 tauri-plugin-store = "2.0"
+tauri-plugin-updater = "2"
 tokio = { version = "1.38", features = ["process", "sync", "fs", "rt-multi-thread", "time", "macros"] }
 walkdir = "2.5"
 notify = "6.1"

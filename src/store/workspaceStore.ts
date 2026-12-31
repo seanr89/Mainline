@@ -12,6 +12,15 @@ import {
   SyncStrategy,
   commands,
 } from '../bindings';
+import {
+  AvailableUpdateInfo,
+  UpdateDownloadProgress,
+  UpdatePhase,
+  checkForAppUpdate,
+  downloadAndInstallAppUpdate,
+  formatUpdateError,
+  relaunchApp,
+} from '../lib/updater';
 
 const settingsStore = new LazyStore('settings.json');
 let pruneScanRequestId = 0;
@@ -63,9 +72,19 @@ interface WorkspaceState {
   lastScanDurationMs: number | null;
   lastError: string | null;
   dirtyModal: PendingSyncModal | null;
+  isUpdateModalOpen: boolean;
+  updatePhase: UpdatePhase;
+  availableUpdate: AvailableUpdateInfo | null;
+  updateProgress: UpdateDownloadProgress;
+  updateError: string | null;
+  lastCheckedAt: number | null;
 
   initStore: () => Promise<void>;
   loadAppVersionInfo: () => Promise<void>;
+  setUpdateModalOpen: (open: boolean) => void;
+  checkForUpdates: (options?: { silent?: boolean }) => Promise<void>;
+  installAvailableUpdate: () => Promise<void>;
+  relaunchToApplyUpdate: () => Promise<void>;
   addWorkspaceRoot: (path: string) => Promise<void>;
   removeWorkspaceRoot: (path: string) => Promise<void>;
   setActiveRoot: (path: string) => void;
@@ -122,6 +141,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   lastScanDurationMs: null,
   lastError: null,
   dirtyModal: null,
+  isUpdateModalOpen: false,
+  updatePhase: 'idle',
+  availableUpdate: null,
+  updateProgress: { downloadedBytes: 0, totalBytes: null, percent: null },
+  updateError: null,
+  lastCheckedAt: null,
 
   initStore: async () => {
     void get().loadAppVersionInfo();
@@ -144,6 +169,87 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       set({ appVersionInfo: info });
     } catch (e) {
       set({ lastError: String(e) });
+    }
+  },
+
+  setUpdateModalOpen: (open) => set({ isUpdateModalOpen: open }),
+
+  checkForUpdates: async (options) => {
+    const silent = options?.silent ?? false;
+    const { updatePhase } = get();
+    if (updatePhase === 'checking' || updatePhase === 'downloading') {
+      if (!silent) {
+        set({ isUpdateModalOpen: true });
+      }
+      return;
+    }
+
+    set({
+      updatePhase: 'checking',
+      updateError: null,
+      ...(silent ? {} : { isUpdateModalOpen: true }),
+    });
+
+    try {
+      const info = await checkForAppUpdate();
+      if (info) {
+        set({
+          updatePhase: 'available',
+          availableUpdate: info,
+          lastCheckedAt: Date.now(),
+        });
+      } else {
+        set({
+          updatePhase: 'up-to-date',
+          availableUpdate: null,
+          lastCheckedAt: Date.now(),
+        });
+      }
+    } catch (e) {
+      if (silent) {
+        set({ updatePhase: 'idle' });
+      } else {
+        set({
+          updatePhase: 'error',
+          updateError: formatUpdateError(e),
+        });
+      }
+    }
+  },
+
+  installAvailableUpdate: async () => {
+    const { updatePhase } = get();
+    if (updatePhase === 'downloading') return;
+
+    set({
+      updatePhase: 'downloading',
+      updateError: null,
+      isUpdateModalOpen: true,
+      updateProgress: { downloadedBytes: 0, totalBytes: null, percent: null },
+    });
+
+    try {
+      await downloadAndInstallAppUpdate((progress) => {
+        set({ updateProgress: progress });
+      });
+      set({ updatePhase: 'ready' });
+    } catch (e) {
+      set({
+        updatePhase: 'error',
+        updateError: formatUpdateError(e),
+      });
+    }
+  },
+
+  relaunchToApplyUpdate: async () => {
+    try {
+      await relaunchApp();
+    } catch (e) {
+      set({
+        updatePhase: 'error',
+        updateError: formatUpdateError(e),
+        isUpdateModalOpen: true,
+      });
     }
   },
 
