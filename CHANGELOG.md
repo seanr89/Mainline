@@ -2,6 +2,14 @@
 
 All notable changes to **Mainline** will be documented in this file.
 
+## [0.4.0] - 2026-12-31
+
+### Features
+- add in-app auto-updater and restrict releases to Apple Silicon DMG (#9) (45577c7)
+
+### Bug Fixes
+- **ci**: guard optional Apple signing secrets and disable wasted retries (#11) (93a94c4)
+
 ## [0.3.1] - 2026-12-31
 
 ### Maintenance & Docs
