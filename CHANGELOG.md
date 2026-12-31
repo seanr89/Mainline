@@ -2,6 +2,11 @@
 
 All notable changes to **Mainline** will be documented in this file.
 
+## [0.3.1] - 2026-12-31
+
+### Maintenance & Docs
+- build and publish universal macOS DMG to GitHub Releases (#8) (af401f6)
+
 ## [0.3.0] - 2026-11-29
 
 ### Features
