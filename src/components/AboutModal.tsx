@@ -1,12 +1,13 @@
 import React from 'react';
-import { Sparkles, ScrollText, X } from 'lucide-react';
+import { Sparkles, ScrollText, RefreshCw, X } from 'lucide-react';
 import mainlineIcon from '../../src-tauri/icons/128x128.png';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { ChangelogSectionList } from './ChangelogSectionList';
 import { ModalDialog } from './ModalDialog';
 
 export const AboutModal: React.FC = () => {
-  const { isAboutOpen, setAboutOpen, setChangelogOpen, appVersionInfo } = useWorkspaceStore();
+  const { isAboutOpen, setAboutOpen, setChangelogOpen, appVersionInfo, checkForUpdates } =
+    useWorkspaceStore();
 
   const version = appVersionInfo?.version ?? '0.1.0';
   const latestRelease = appVersionInfo?.releases[0] ?? null;
@@ -15,6 +16,11 @@ export const AboutModal: React.FC = () => {
   const handleOpenChangelog = () => {
     setAboutOpen(false);
     setChangelogOpen(true);
+  };
+
+  const handleCheckForUpdates = () => {
+    setAboutOpen(false);
+    void checkForUpdates({ silent: false });
   };
 
   return (
@@ -81,15 +87,25 @@ export const AboutModal: React.FC = () => {
           </div>
         </div>
 
-        <div className="px-6 py-3.5 bg-gray-50/80 dark:bg-gray-900/80 border-t border-gray-200/80 dark:border-gray-800/80 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={handleOpenChangelog}
-            className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-medium bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 shadow-sm transition-colors"
-          >
-            <ScrollText className="w-3.5 h-3.5 mr-1.5 text-blue-500" />
-            View Full Changelog
-          </button>
+        <div className="px-6 py-3.5 bg-gray-50/80 dark:bg-gray-900/80 border-t border-gray-200/80 dark:border-gray-800/80 flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2">
+            <button
+              type="button"
+              onClick={handleOpenChangelog}
+              className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-medium bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 shadow-sm transition-colors"
+            >
+              <ScrollText className="w-3.5 h-3.5 mr-1.5 text-blue-500" />
+              View Full Changelog
+            </button>
+            <button
+              type="button"
+              onClick={handleCheckForUpdates}
+              className="inline-flex items-center px-3 py-1.5 rounded-md text-xs font-medium bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 shadow-sm transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5 mr-1.5 text-blue-500" />
+              Check for Updates
+            </button>
+          </div>
 
           <button
             type="button"

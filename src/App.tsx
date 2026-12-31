@@ -9,6 +9,7 @@ import { DirtyConfirmModal } from './components/DirtyConfirmModal';
 import { AboutModal } from './components/AboutModal';
 import { ChangelogModal } from './components/ChangelogModal';
 import { PruneBranchesModal } from './components/PruneBranchesModal';
+import { UpdateModal } from './components/UpdateModal';
 import { useWorkspaceStore } from './store/workspaceStore';
 
 export default function App() {
@@ -16,6 +17,7 @@ export default function App() {
     activeRoot,
     includeSubmodules,
     initStore,
+    checkForUpdates,
     scanActiveWorkspace,
     refreshSingleRepo,
     lastError,
@@ -27,10 +29,17 @@ export default function App() {
   } = useWorkspaceStore();
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const startupUpdateCheckedRef = useRef(false);
 
   useEffect(() => {
     void initStore();
   }, [initStore]);
+
+  useEffect(() => {
+    if (startupUpdateCheckedRef.current) return;
+    startupUpdateCheckedRef.current = true;
+    void checkForUpdates({ silent: true });
+  }, [checkForUpdates]);
 
   useEffect(() => {
     if (activeRoot) {
@@ -103,6 +112,7 @@ export default function App() {
       <AboutModal />
       <ChangelogModal />
       <PruneBranchesModal />
+      <UpdateModal />
     </div>
   );
 }
