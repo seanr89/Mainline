@@ -2,6 +2,11 @@
 
 All notable changes to **Mainline** will be documented in this file.
 
+## [0.4.1] - 2027-01-01
+
+### Bug Fixes
+- **updater**: remove unsigned release tarballs and harden error/modal handling (#9) (41147dc)
+
 ## [0.4.0] - 2026-12-31
 
 ### Features
