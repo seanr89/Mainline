@@ -177,7 +177,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   checkForUpdates: async (options) => {
     const silent = options?.silent ?? false;
     const { updatePhase } = get();
-    if (updatePhase === 'checking' || updatePhase === 'downloading') {
+    if (
+      updatePhase === 'checking' ||
+      updatePhase === 'downloading' ||
+      updatePhase === 'ready'
+    ) {
       if (!silent) {
         set({ isUpdateModalOpen: true });
       }

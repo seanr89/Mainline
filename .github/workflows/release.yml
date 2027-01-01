@@ -85,11 +85,13 @@ jobs:
             fi
             echo "enabled=true" >> "$GITHUB_OUTPUT"
             echo "tauri_args=--target aarch64-apple-darwin" >> "$GITHUB_OUTPUT"
+            echo "release_update_note=4. **In-app updates:** Installed copies check for signed updates automatically from GitHub Releases (or manually via **About → Check for Updates**)." >> "$GITHUB_OUTPUT"
           else
             echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not configured; skipping updater artifact signing and latest.json generation."
             echo '{"bundle":{"createUpdaterArtifacts":false}}' > /tmp/tauri-no-updater.json
             echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "tauri_args=--target aarch64-apple-darwin --config /tmp/tauri-no-updater.json" >> "$GITHUB_OUTPUT"
+            echo "release_update_note=4. **In-app updates:** Once updater signing keys are configured on this repository, installed copies check for updates automatically from GitHub Releases (or manually via **About → Check for Updates**)." >> "$GITHUB_OUTPUT"
           fi
 
       - name: Configure Optional Apple Code Signing
@@ -157,6 +159,7 @@ jobs:
           args: ${{ steps.signing.outputs.tauri_args }}
           retryAttempts: 0
           uploadUpdaterJson: ${{ steps.signing.outputs.enabled == 'true' }}
+          uploadUpdaterSignatures: ${{ steps.signing.outputs.enabled == 'true' }}
           tagName: ${{ (github.event_name != 'workflow_dispatch' || inputs.publish_release) && 'v__VERSION__' || '' }}
           releaseName: 'Mainline v__VERSION__'
           releaseBody: |
@@ -164,7 +167,7 @@ jobs:
             1. Download the Apple Silicon (`aarch64` / M1–M4) `.dmg` below.
             2. Open the `.dmg` and drag **Mainline.app** into **Applications** (choose **Replace** when updating an existing installation).
             3. Optional: verify the download with `shasum -a 256 -c Mainline_*.dmg.sha256`.
-            4. **In-app updates:** Once updater signing keys are configured on this repository, installed copies check for updates automatically from GitHub Releases (or manually via **About → Check for Updates**).
+            ${{ steps.signing.outputs.release_update_note }}
 
             > **Unsigned build note:** If macOS Gatekeeper blocks the first launch because signing/notarization secrets are not configured, right-click **Mainline.app** → **Open**, or run:
             > ```bash
@@ -173,6 +176,24 @@ jobs:
           releaseDraft: false
           prerelease: false
           generateReleaseNotes: true
+
+      - name: Remove Unsigned Updater Tarball
+        if: steps.tauri.outputs.releaseId != '' && steps.signing.outputs.enabled != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: "v${{ steps.tauri.outputs.appVersion }}"
+        run: |
+          set -euo pipefail
+          # tauri-action tars up bundle/macos/Mainline.app even when createUpdaterArtifacts is false.
+          # Remove unsigned updater archives so releases never advertise unverifiable tarballs.
+          assets="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name | select(endswith(".app.tar.gz") or endswith(".app.tar.gz.sig"))')"
+          while IFS= read -r asset; do
+            if [ -n "$asset" ]; then
+              echo "Deleting unsigned updater asset: $asset"
+              gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+            fi
+          done <<< "$assets"
 
       - name: Stage macOS DMG & SHA-256 Checksum
         shell: bash

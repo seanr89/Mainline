@@ -46,7 +46,7 @@ export const UpdateModal: React.FC = () => {
   } = useWorkspaceStore();
 
   const isDownloading = updatePhase === 'downloading';
-  const currentVersion = availableUpdate?.currentVersion ?? appVersionInfo?.version ?? '0.3.1';
+  const currentVersion = availableUpdate?.currentVersion ?? appVersionInfo?.version ?? null;
   const formattedDate = formatReleaseDate(availableUpdate?.date);
 
   const handleClose = () => {
@@ -59,6 +59,7 @@ export const UpdateModal: React.FC = () => {
       isOpen={isUpdateModalOpen}
       onClose={handleClose}
       labelledBy="update-dialog-title"
+      dismissible={!isDownloading}
     >
       <div className="w-[min(92vw,30rem)] bg-white/95 dark:bg-gray-900/95 backdrop-blur-xl rounded-xl shadow-2xl border border-gray-200/90 dark:border-gray-800 overflow-hidden text-gray-900 dark:text-gray-100">
         <div className="relative px-6 pt-5 pb-4 border-b border-gray-200/80 dark:border-gray-800/80 bg-gradient-to-b from-gray-50/90 to-white dark:from-gray-800/50 dark:to-gray-900">
@@ -125,10 +126,15 @@ export const UpdateModal: React.FC = () => {
           {updatePhase === 'up-to-date' && (
             <div className="py-2 space-y-2">
               <p className="text-xs text-gray-600 dark:text-gray-300">
-                Mainline{' '}
-                <span className="font-mono font-semibold text-gray-900 dark:text-white">
-                  v{currentVersion}
-                </span>{' '}
+                Mainline
+                {currentVersion ? (
+                  <>
+                    {' '}
+                    <span className="font-mono font-semibold text-gray-900 dark:text-white">
+                      v{currentVersion}
+                    </span>
+                  </>
+                ) : null}{' '}
                 is currently the newest version available.
               </p>
             </div>
@@ -138,10 +144,14 @@ export const UpdateModal: React.FC = () => {
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2 rounded-lg border border-gray-200/80 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-950/60 px-3 py-2">
                 <div className="flex items-center space-x-2 text-xs font-mono">
-                  <span className="px-2 py-0.5 rounded-full bg-gray-200/80 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
-                    v{currentVersion}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-gray-400" />
+                  {currentVersion && (
+                    <>
+                      <span className="px-2 py-0.5 rounded-full bg-gray-200/80 dark:bg-gray-800 text-gray-700 dark:text-gray-300">
+                        v{currentVersion}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 text-gray-400" />
+                    </>
+                  )}
                   <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 font-semibold">
                     v{availableUpdate.version}
                   </span>
