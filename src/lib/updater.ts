@@ -39,16 +39,47 @@ export function formatUpdateError(err: unknown): string {
     return 'Auto-updates are not configured for this build (missing updater public key).';
   }
 
+  if (lower.includes('invalid encoding in minisign data')) {
+    return 'Update verification failed: the updater public key or release signature is missing or invalid.';
+  }
+
+  if (lower.includes('does not specify the version it was signed for')) {
+    return 'Update verification failed: the release signature is missing version metadata.';
+  }
+
+  if (lower.includes('was signed for version')) {
+    return 'Update verification failed: the release signature does not match the advertised version.';
+  }
+
   if (
     lower.includes('signature') ||
     lower.includes('minisign') ||
     lower.includes('invalid sig') ||
-    lower.includes('verification failed')
+    lower.includes('verification failed') ||
+    lower.includes('different key than the one provided') ||
+    lower.includes('signature algorithm')
   ) {
     return 'Update verification failed: the downloaded archive signature did not match the trusted public key.';
   }
 
-  if (lower.includes('404') || lower.includes('not found') || lower.includes('latest.json')) {
+  if (
+    lower.includes('platforms` object') ||
+    lower.includes('fallback platforms') ||
+    lower.includes('was not found in the response')
+  ) {
+    return 'No Apple Silicon update package was found in the latest release manifest.';
+  }
+
+  if (lower.includes('download request failed with status: 404')) {
+    return 'The update package could not be downloaded from GitHub Releases (404 Not Found).';
+  }
+
+  if (
+    lower.includes('could not fetch a valid release json') ||
+    lower.includes('404') ||
+    lower.includes('not found') ||
+    lower.includes('latest.json')
+  ) {
     return 'No published update manifest (latest.json) was found on GitHub Releases.';
   }
 

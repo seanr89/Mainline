@@ -4,6 +4,7 @@ interface ModalDialogProps {
   isOpen: boolean;
   onClose: () => void;
   labelledBy: string;
+  dismissible?: boolean;
   className?: string;
   children: React.ReactNode;
 }
@@ -16,10 +17,13 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   isOpen,
   onClose,
   labelledBy,
+  dismissible = true,
   className = '',
   children,
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const dismissibleRef = useRef(dismissible);
+  dismissibleRef.current = dismissible;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -48,10 +52,10 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
 
     let pressedOutside = false;
     const onPointerDown = (e: PointerEvent) => {
-      pressedOutside = dialog.open && isOutside(e);
+      pressedOutside = dismissibleRef.current && dialog.open && isOutside(e);
     };
     const onPointerUp = (e: PointerEvent) => {
-      if (pressedOutside && dialog.open && isOutside(e)) {
+      if (pressedOutside && dismissibleRef.current && dialog.open && isOutside(e)) {
         dialog.close();
       }
       pressedOutside = false;
@@ -69,7 +73,12 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
     <dialog
       ref={dialogRef}
       aria-labelledby={labelledBy}
-      {...({ closedby: 'any' } as Record<string, string>)}
+      {...({ closedby: dismissible ? 'any' : 'none' } as Record<string, string>)}
+      onCancel={(e) => {
+        if (!dismissibleRef.current) {
+          e.preventDefault();
+        }
+      }}
       onClose={() => {
         if (dialogRef.current) {
           dialogRef.current.returnValue = '';
