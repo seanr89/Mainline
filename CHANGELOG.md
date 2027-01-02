@@ -2,6 +2,11 @@
 
 All notable changes to **Mainline** will be documented in this file.
 
+## [0.5.0] - 2027-01-02
+
+### Features
+- **workspace**: add initial pnpm workspace configuration (520f2c6)
+
 ## [0.4.1] - 2027-01-01
 
 ### Bug Fixes
